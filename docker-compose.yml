@@ -1,0 +1,99 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: ticketrush-postgres
+    environment:
+      POSTGRES_DB: ems
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - ticketrush-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ems"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./TicketRush-backend
+      dockerfile: Dockerfile.dev
+    container_name: ticketrush-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ems
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+
+      # Dev mode: để Hibernate tự tạo/cập nhật bảng
+      HIBERNATE_DDL_AUTO: update
+
+      # Tạm tắt Flyway cho Docker dev fresh database
+      SPRING_FLYWAY_ENABLED: "false"
+
+      # Mail/Google login để trống thì backend vẫn chạy local
+      RESEND_API_KEY:
+      RESEND_BASE_URL: https://api.resend.com
+      MAIL_FROM: "TicketRush <onboarding@resend.dev>"
+      GOOGLE_CLIENT_ID:
+
+      # Cho phép frontend/admin gọi API
+      APP_CORS_ALLOWED_ORIGINS: http://localhost:5173,http://localhost:5174,http://localhost:5175,http://localhost:3000
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./TicketRush-backend:/app
+      - maven_cache:/root/.m2
+      - backend_uploads:/app/uploads
+    networks:
+      - ticketrush-net
+    command: sh -c "chmod +x mvnw && ./mvnw spring-boot:run"
+
+  frontend:
+    build:
+      context: ./TicketRush-frontend
+      dockerfile: Dockerfile.dev
+    container_name: ticketrush-frontend
+    environment:
+      VITE_API_BASE_URL: http://localhost:8080
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./TicketRush-frontend:/app
+      - frontend_node_modules:/app/node_modules
+    networks:
+      - ticketrush-net
+    command: npm run dev -- --host 0.0.0.0
+
+  admin:
+    build:
+      context: ./TicketRush-admin
+      dockerfile: Dockerfile.dev
+    container_name: ticketrush-admin
+    environment:
+      VITE_API_BASE_URL: http://localhost:8080
+    ports:
+      - "5174:5174"
+    volumes:
+      - ./TicketRush-admin:/app
+      - admin_node_modules:/app/node_modules
+    networks:
+      - ticketrush-net
+    command: npm run dev -- --host 0.0.0.0
+
+volumes:
+  postgres_data:
+  maven_cache:
+  backend_uploads:
+  frontend_node_modules:
+  admin_node_modules:
+
+networks:
+  ticketrush-net:
+    driver: bridge
